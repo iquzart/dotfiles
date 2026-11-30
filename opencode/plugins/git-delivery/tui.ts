@@ -7,7 +7,7 @@ import { confirmPush, showPushResult, type PushDestination } from "./push-dialog
 
 const commitScript = fileURLToPath(new URL("./git-commit.sh", import.meta.url))
 const pushScript = fileURLToPath(new URL("./git-push.sh", import.meta.url))
-const commitUsage = 'Use /git-commit or /gc, optionally with --all or -- path "path with spaces".'
+const commitUsage = 'Use /gc -a (or --all) to stage everything, or /gc -- path "path with spaces" to select files.'
 
 function displayOutput(output: string) {
   // Strip control sequences and credentials embedded in HTTPS push URLs.
@@ -81,7 +81,7 @@ function pushResult(result: { stdout: string; stderr: string; code: number }) {
 function stagingArgs(input?: string) {
   const args = input?.trim() ?? ""
   if (!args) return []
-  if (args === "--all") return [args]
+  if (args === "-a" || args === "--all") return [args]
   const prefix = /^--\s+(?=\S)/.exec(args)
   if (!prefix) throw new Error(commitUsage)
 
@@ -178,7 +178,7 @@ export default Plugin.define({
         {
           id: "git-delivery.commit",
           title: "Git commit",
-          description: "Commit staged changes, or stage with --all or -- <paths>.",
+          description: "Commit staged changes, or stage with -a / --all or -- <paths>.",
           group: "Git",
           palette: true,
           slash: { name: "git-commit", aliases: ["gc"], arguments: true },
@@ -211,17 +211,18 @@ export default Plugin.define({
         {
           id: "git-delivery.push",
           title: "Git push",
-          description: "Preview and push outgoing commits to the configured upstream.",
+          description: "Preview and push outgoing commits, or publish a new branch.",
           group: "Git",
           palette: true,
           slash: { name: "git-push", aliases: ["gp"] },
           run: () => inLocalRepository(async (cwd) => {
             const preview = await runScript(cwd, pushScript, ["preview"])
-            const [branch, head, remote, target, fingerprint, ...details] = preview.stdout.trimEnd().split("\n")
+            const [branch, head, remote, target, fingerprint, tracking, ...details] = preview.stdout.trimEnd().split("\n")
+            const setUpstream = tracking === "true"
             const upstream = displayOutput(`${remote}/${target.slice("refs/heads/".length)}`)
             const pushTarget = { branch: displayOutput(branch.slice("refs/heads/".length)), upstream }
             const commits = displayOutput(details.join("\n"))
-            if (!commits) {
+            if (!commits && !setUpstream) {
               await showPushResult(context, { title: "Already up to date", tone: "success", target: pushTarget })
               return
             }
@@ -229,10 +230,13 @@ export default Plugin.define({
               ...pushTarget,
               directory: displayOutput(cwd),
               commits,
+              setUpstream,
             })
             if (!confirmed) return
             const result = await runScript(cwd, pushScript, ["push", branch, head, remote, target, fingerprint], { captureExit: true })
-            await showPushResult(context, { ...pushResult(result), target: pushTarget })
+            const status = pushResult(result)
+            if (setUpstream && !commits && result.code === 0) status.title = "Upstream set"
+            await showPushResult(context, { ...status, target: pushTarget })
           }, (message) => showPushResult(context, { title: "Push failed", tone: "error", details: message })),
         },
       ],

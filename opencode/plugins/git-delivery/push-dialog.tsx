@@ -49,37 +49,46 @@ function PushTargetDetails(props: { context: Plugin.Context; target: PushTarget;
 export function confirmPush(context: Plugin.Context, preview: PushTarget & {
   directory: string
   commits: string
+  setUpstream: boolean
 }) {
   const theme = () => context.theme.surface("dialog")
   const headingColor = () => theme().text.feedback.info.base
-  const groups = outgoingGroups(preview.commits)
+  const groups = preview.commits ? outgoingGroups(preview.commits) : []
   const idWidth = Math.min(12, Math.max(6, ...groups.flatMap(({ entries }) => entries.map(({ id }) => id.length))))
+  const action = preview.commits ? "Push" : "Set upstream"
+  const title = preview.setUpstream ? (preview.commits ? "Publish branch?" : "Set upstream?") : "Push branch?"
 
-  return showGitDialog(context, { title: "Push branch?", action: "Push" }, () => (
+  return showGitDialog(context, { title, action }, () => (
     <>
       <PushTargetDetails context={context} target={preview} directory={preview.directory} />
-      <box flexDirection="column" gap={1}>
-        <text fg={headingColor()} attributes={TextAttributes.BOLD}>Commits to push</text>
-        <For each={groups}>{(group) => (
-          <box flexDirection="column" paddingX={1} border={["left"]}
-            borderColor={headingColor()} backgroundColor={theme().background.raised.base}>
-            <text fg={headingColor()} attributes={TextAttributes.BOLD} wrapMode="char">{group.destination}</text>
-            <text fg={theme().text.feedback.success.base} wrapMode="word">{group.count}</text>
-            <box flexDirection="row" gap={2} marginTop={1}>
-              <text width={idWidth} flexShrink={0} fg={theme().text.muted}>Commit</text>
-              <text fg={theme().text.muted}>Subject</text>
-            </box>
-            <For each={group.entries}>{({ id, subject }) => (
-              <box flexDirection="row" gap={2} alignItems="flex-start">
-                <text width={idWidth} flexShrink={0} wrapMode="char" fg={theme().syntax.number}
-                  attributes={TextAttributes.BOLD}>{id}</text>
-                <text flexGrow={1} flexBasis={0} minWidth={0} wrapMode="word"
-                  fg={subject ? theme().text.base : theme().text.muted}>{subject || "(no subject)"}</text>
+      <Show when={preview.setUpstream}>
+        <text fg={headingColor()} wrapMode="word">On success, this branch will track the push destination.</text>
+      </Show>
+      <Show when={groups.length > 0}
+        fallback={<text fg={theme().text.muted} wrapMode="word">The destination is already up to date.</text>}>
+        <box flexDirection="column" gap={1}>
+          <text fg={headingColor()} attributes={TextAttributes.BOLD}>Commits to push</text>
+          <For each={groups}>{(group) => (
+            <box flexDirection="column" paddingX={1} border={["left"]}
+              borderColor={headingColor()} backgroundColor={theme().background.raised.base}>
+              <text fg={headingColor()} attributes={TextAttributes.BOLD} wrapMode="char">{group.destination}</text>
+              <text fg={theme().text.feedback.success.base} wrapMode="word">{group.count}</text>
+              <box flexDirection="row" gap={2} marginTop={1}>
+                <text width={idWidth} flexShrink={0} fg={theme().text.muted}>Commit</text>
+                <text fg={theme().text.muted}>Subject</text>
               </box>
-            )}</For>
-          </box>
-        )}</For>
-      </box>
+              <For each={group.entries}>{({ id, subject }) => (
+                <box flexDirection="row" gap={2} alignItems="flex-start">
+                  <text width={idWidth} flexShrink={0} wrapMode="char" fg={theme().syntax.number}
+                    attributes={TextAttributes.BOLD}>{id}</text>
+                  <text flexGrow={1} flexBasis={0} minWidth={0} wrapMode="word"
+                    fg={subject ? theme().text.base : theme().text.muted}>{subject || "(no subject)"}</text>
+                </box>
+              )}</For>
+            </box>
+          )}</For>
+        </box>
+      </Show>
     </>
   ))
 }

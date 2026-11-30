@@ -29,10 +29,10 @@ prepare() {
   local base tree
   case ${1:-} in
     '')
-      [[ $# -eq 0 ]] || die 'Use /git-commit, /git-commit --all, or /git-commit -- <paths>.'
+      [[ $# -eq 0 ]] || die 'Use /git-commit with -a, --all, or -- <paths>.'
       ;;
-    --all)
-      [[ $# -eq 1 ]] || die '--all cannot be combined with paths.'
+    -a | --all)
+      [[ $# -eq 1 ]] || die '-a and --all cannot be combined with paths.'
       git add --all
       ;;
     --)
@@ -42,7 +42,7 @@ prepare() {
         die 'The index already has changes. Run /git-commit to commit those first.'
       git --literal-pathspecs add -- "$@"
       ;;
-    *) die 'Use /git-commit, /git-commit --all, or /git-commit -- <paths>.' ;;
+    *) die 'Use /git-commit with -a, --all, or -- <paths>.' ;;
   esac
 
   tree=$(git write-tree)
@@ -52,7 +52,7 @@ prepare() {
     base=$(git rev-parse "$head^{tree}")
   fi
   if [[ $base == "$tree" ]]; then
-    printf 'Nothing staged. Use /git-commit -- <paths> or /git-commit --all to stage and commit changes.\n'
+    printf 'Nothing staged. Use /gc -- <paths> or /gc -a to stage and commit changes.\n'
     git status --porcelain=v1 --untracked-files=all | sed -n '1,30p;31s/.*/(more paths omitted)/p'
     return 2
   fi
