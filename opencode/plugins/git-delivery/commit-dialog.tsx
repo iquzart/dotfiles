@@ -1,6 +1,6 @@
 import type { Plugin } from "@opencode/plugin/tui"
-import { TextAttributes } from "@opentui/core"
-import { useTerminalDimensions } from "@opentui/solid"
+import { TextAttributes, type TextareaRenderable } from "@opentui/core"
+import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import { For, Show } from "solid-js"
 import { GitDialogRow, showGitDialog } from "./git-dialog"
 
@@ -9,6 +9,92 @@ type CommitPreview = {
   branch: string
   directory: string
   stat: string
+}
+
+type CommitEditorOptions = {
+  initialValue: string
+  notice: string
+  validationError?: string
+}
+
+function CommitEditor(props: CommitEditorOptions & {
+  context: Plugin.Context
+  finish: (draft?: string) => void
+}) {
+  const dimensions = useTerminalDimensions()
+  const theme = () => props.context.theme.surface("dialog")
+  let editor: TextareaRenderable | undefined
+  const next = () => props.finish(editor?.plainText ?? "")
+
+  // OpenCode handles Enter before textarea bindings, so override it only while the editor has focus.
+  props.context.keymap.layer(() => ({
+    mode: "global",
+    priority: 100,
+    target: () => editor,
+    commands: [{
+      bind: "return",
+      run: (_input, event) => {
+        if (!editor) return false
+        event?.preventDefault()
+        editor.newLine()
+      },
+    }],
+  }))
+
+  useKeyboard((event) => {
+    if (event.name === "f2" && !event.defaultPrevented && !event.repeated) {
+      event.preventDefault()
+      next()
+    }
+  })
+
+  return (
+    <box flexDirection="column" gap={1} paddingX={2} paddingY={1} backgroundColor={theme().background.base}>
+      <text fg={theme().text.base} attributes={TextAttributes.BOLD}>Write commit message</text>
+      <text fg={theme().text.muted} wrapMode="word">{props.notice}</text>
+      <text fg={theme().text.base} wrapMode="word">
+        Use type(scope): summary, a blank line, then what actually changed in the staged diff.
+        Use git diff --cached locally if needed. Include why only if known. Leave out ticket prefixes and provenance.
+      </text>
+      <Show when={props.validationError}>
+        <text fg={theme().text.feedback.error.base} wrapMode="word">{props.validationError}</text>
+      </Show>
+      <textarea
+        ref={(box) => { editor = box }}
+        initialValue={props.initialValue}
+        placeholder={"type(scope): summary\n\nDescribe the staged changes."}
+        height={Math.max(3, Math.min(10, dimensions().height - 20))}
+        backgroundColor={theme().background.raised.base}
+        textColor={theme().text.base}
+        wrapMode="char"
+        focused
+      />
+      <box flexDirection="row" gap={1} justifyContent="flex-end">
+        <box paddingX={1} backgroundColor={theme().background.action.secondary.base}
+          onMouseUp={(event) => { if (event.button === 0) props.finish() }}>
+          <text fg={theme().text.action.secondary.base}>Esc Cancel</text>
+        </box>
+        <box paddingX={1} backgroundColor={theme().background.action.primary.base}
+          onMouseUp={(event) => { if (event.button === 0) next() }}>
+          <text fg={theme().text.action.primary.base} attributes={TextAttributes.BOLD}>F2 Preview</text>
+        </box>
+      </box>
+    </box>
+  )
+}
+
+export function editCommitMessage(context: Plugin.Context, options: CommitEditorOptions) {
+  return new Promise<string | undefined>((resolve) => {
+    const dialog = context.ui.dialog
+    dialog.show(
+      () => <CommitEditor {...options} context={context} finish={(draft) => {
+        resolve(draft)
+        dialog.clear()
+      }} />,
+      () => resolve(undefined),
+    )
+    dialog.set({ size: "large", centered: true })
+  })
 }
 
 function CommitDetails(props: {
@@ -31,6 +117,7 @@ function CommitDetails(props: {
   })
   const widestCount = Math.max("Lines".length, ...files.map(({ count }) => count.length))
   const graphWidth = Math.max(0, ...files.map(({ added, removed }) => added.length + removed.length))
+  const messageLines = props.preview.message.replace(/\n$/, "").split("\n")
   const compact = () => dimensions().width < 76
   const countWidth = () => Math.min(widestCount, compact() ? 9 : 18)
   const diffWidth = () => compact() ? 4 : Math.max(4, graphWidth)
@@ -40,7 +127,11 @@ function CommitDetails(props: {
       <box flexDirection="column" paddingX={1} border={["left"]}
         borderColor={headingColor()} backgroundColor={theme().background.raised.base}>
         <text fg={headingColor()} attributes={TextAttributes.BOLD}>Commit message</text>
-        <text fg={theme().text.base} attributes={TextAttributes.BOLD} wrapMode="word">{props.preview.message}</text>
+        <For each={messageLines}>{(line) => (
+          <Show when={line.length} fallback={<box height={1} />}>
+            <text fg={theme().text.base} wrapMode="char">{line}</text>
+          </Show>
+        )}</For>
       </box>
 
       <box flexDirection="column">

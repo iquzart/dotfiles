@@ -1,14 +1,24 @@
 #!/usr/bin/env bash
-# Preview the Git index and commit it with the GitHub Delivery subject format.
+# Preview the Git index and commit it with the GitHub Delivery message format.
 set -euo pipefail
 
-die() {
+fail() {
+  local status=$1
+  shift
   local level='[ERROR]'
   if [[ -t 2 && ${TERM:-dumb} != dumb && ! ${NO_COLOR+x} ]]; then
     level=$'\033[31m[ERROR]\033[0m'
   fi
   printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$level" "$*" >&2
-  exit 1
+  exit "$status"
+}
+
+die() {
+  fail 1 "$@"
+}
+
+invalid_message() {
+  fail 3 "$@"
 }
 
 check_repository() {
@@ -23,6 +33,23 @@ check_repository() {
       die 'Finish the Git operation already in progress before using /git-commit.'
     fi
   done
+}
+
+branch_tickets() {
+  local rest=$branch tickets='' token match right
+  local pattern='(^|[^[:alnum:]])(SRE-[0-9]+)($|[^[:alnum:]])'
+  while [[ $rest =~ $pattern ]]; do
+    match=${BASH_REMATCH[0]}
+    token=${BASH_REMATCH[2]}
+    right=${BASH_REMATCH[3]}
+    if [[ " $tickets " != *" $token "* ]]; then
+      tickets=${tickets:+$tickets }$token
+    fi
+    [[ -n $right ]] || break
+    # Reuse the separator so adjacent tickets (SRE-1-SRE-2) both match.
+    rest=$right${rest#*"$match"}
+  done
+  printf '%s\n' "$tickets"
 }
 
 prepare() {
@@ -58,6 +85,7 @@ prepare() {
   fi
 
   printf '%s\n' "$branch" "$head" "$tree"
+  branch_tickets
   git -c core.quotePath=true diff --no-color --no-relative --no-ext-diff --no-textconv --ignore-submodules=none \
     --stat=100,65,24 --compact-summary "$base" "$tree"
   if [[ $head != - ]]; then
@@ -67,45 +95,76 @@ prepare() {
 }
 
 format_message() {
-  local subject=$1
-  local ticket_pattern='^(SRE-[0-9]+)_'
-  local subject_ticket_pattern='^\[SRE-[0-9]+\]'
-  local opencode_marker='\[[Oo][Pp][Ee][Nn][Cc][Oo][Dd][Ee]\]'
-  if [[ $subject =~ [[:cntrl:]] ]]; then
-    die 'Expected a plain, single-line commit description of at most 120 characters.'
+  local ticket=$1 draft=$2 model=$3 subject body
+  local subject_pattern='^[A-Za-z][A-Za-z0-9-]*(\([^()[:space:]]+\))?!?: [^[:space:]].*$'
+  local model_pattern='^[A-Za-z0-9][A-Za-z0-9._:/+@-]*$'
+  local blocked='(\[(ai-generated\]|agent:|opencode\])|^[[:blank:]]*(assisted-by|model|reviewed-by)[[:blank:]]*[:=])'
+  local filler='^[[:space:]]*(todo|tbd|n/?a|placeholder|updates?|changes?|misc(ellaneous)?|updated files|updated code|made changes|various changes|no details)[.!]?[[:space:]]*$'
+
+  subject=${draft%%$'\n'*}
+  if [[ ! $subject =~ $subject_pattern || $subject =~ [[:cntrl:]] || ${#subject} -gt 120 ]]; then
+    invalid_message 'Use a conventional subject (type(scope): summary) of at most 120 characters, without a ticket prefix.'
   fi
-  if [[ $subject =~ $opencode_marker ]]; then
-    subject=$(printf '%s\n' "$subject" | sed "s/$opencode_marker/ /g; s/  */ /g; s/^ //; s/ $//")
+
+  if [[ $draft != "$subject"$'\n\n'* ]]; then
+    invalid_message 'Leave a blank line after the subject, then describe what actually changed in the staged diff.'
   fi
-  if [[ ! $subject =~ [^[:space:]] || ${#subject} -gt 120 ||
-    $subject == *'[AI-generated]'* || $subject == *'[agent:'* || $subject =~ $subject_ticket_pattern ]]; then
-    die 'Expected a plain, single-line commit description of at most 120 characters.'
+  body=${draft#*$'\n\n'}
+  if [[ ${body//$'\n'/} =~ [[:cntrl:]] ]]; then
+    invalid_message 'Use plain text and newlines in the body, without control characters.'
   fi
-  if [[ $branch =~ $ticket_pattern ]]; then
-    printf '[%s] %s [AI-generated]\n' "${BASH_REMATCH[1]}" "$subject"
-  else
-    printf '[AI-generated] %s\n' "$subject"
+  while [[ $body == *$'\n' ]]; do body=${body%$'\n'}; done
+  if [[ ! $body =~ [[:alnum:]] || $body == "$subject" || $body == "${subject#*: }" ]] ||
+    grep -Eiq "$filler" <<< "${body//$'\n'/ }"; then
+    invalid_message 'Describe specific staged changes in the body, not a placeholder or a repeat of the subject.'
+  fi
+  if grep -Eiq "$blocked" <<< "$draft"; then
+    invalid_message 'Do not add legacy markers or write provenance/review trailers by hand.'
+  fi
+  [[ -z $model || $model =~ $model_pattern ]] || die 'Invalid model ID from the commit client.'
+
+  if [[ -n $ticket ]]; then printf '[%s] ' "$ticket"; fi
+  printf '%s' "$draft"
+  if [[ $draft != *$'\n' ]]; then printf '\n'; fi
+  if [[ -n $model ]]; then
+    if [[ $draft != *$'\n\n' ]]; then printf '\n'; fi
+    printf 'Model: %s\n' "$model"
   fi
 }
 
 main() {
-  local branch head action=${1:-} tree message
+  local branch head action=${1:-} tree tickets ticket draft model extra='' message
   [[ $# -gt 0 ]] || die 'Expected prepare, message, or commit.'
   shift
   check_repository
   case $action in
     prepare) prepare "$@" ;;
     message | commit)
-      [[ $# -eq 4 ]] || die "Expected $action <branch> <head> <tree> <subject>."
+      [[ $# -eq 4 ]] || die "Expected $action <branch> <head> <tree> <ticket>."
       tree=$(git write-tree)
       if [[ $branch != "$1" || $head != "$2" || $tree != "$3" ]]; then
         die 'The branch, HEAD, or staged changes changed. Run /git-commit again.'
       fi
-      message=$(format_message "$4")
+      tickets=$(branch_tickets)
+      ticket=$4
+      if [[ -n $tickets ]]; then
+        [[ $ticket =~ ^SRE-[0-9]+$ && " $tickets " == *" $ticket "* ]] ||
+          die "Select a ticket from the current branch: $tickets."
+      elif [[ -n $ticket ]]; then
+        die 'The current branch has no SRE ticket.'
+      fi
+      # NUL-framed stdin keeps multiline text intact and out of process arguments.
+      if ! IFS= read -r -d '' draft || ! IFS= read -r -d '' model ||
+        IFS= read -r -d '' extra || [[ -n $extra ]]; then
+        die 'Invalid commit message input from the commit client.'
+      fi
+      # A sentinel keeps command substitution from stripping the message's final newlines.
+      message=$(format_message "$ticket" "$draft" "$model" || exit "$?"; printf '.') || exit "$?"
+      message=${message%.}
       if [[ $action == message ]]; then
-        printf '%s\n' "$message"
+        printf '%s' "$message"
       else
-        git commit --cleanup=verbatim -m "$message"
+        printf '%s' "$message" | git commit --cleanup=verbatim -F -
       fi
       ;;
     *) die 'Expected prepare, message, or commit.' ;;
