@@ -10,133 +10,51 @@ Use this skill for environments, branch protection, release orchestration, and d
 
 Preserve branch and environment protection, least-privilege permissions, provenance, promotion gates, and rollback paths. Use `github-development` for strict workflow generation. Production delivery requires approval.
 
-Here is a clean README-ready version:
+## Commit messages
 
-# Commit Message Convention
+### Subject
 
-All commits generated or applied by an AI agent must be clearly identifiable as AI-generated.
+Inspect the current branch before committing. A ticket is a standalone, uppercase `SRE-<digits>` token anywhere in the branch name. On each side of the token, require either the edge of the branch name or a non-alphanumeric separator such as `/`, `_`, or `-`.
 
-The commit message format is determined by the **current Git branch name**, not by the task description.
+Start the subject with `[SRE-<digits>] ` when exactly one distinct ticket is present. If more than one distinct ticket is present, ask which to use before committing. If no ticket matches, add no ticket. Do not infer a ticket from the task or other context.
 
-## Commit Message Format
+Use a concise conventional subject, `type(scope): summary` (scope is optional), using the repository's normal types and scopes. If applicable, put the ticket prefix before the conventional subject. Do not add `[AI-generated]`, `[agent:<agent-name>]`, or `[opencode]` anywhere in the message.
 
-There are two possible formats depending on whether the current branch contains an SRE ticket ID.
+### Body
 
-### 1. Branch Contains a Ticket ID
+After a blank line, write a body that states what actually changed, based on the staged diff rather than the task description or unstaged work. Explain the problem, why the change was made, or the relevant tradeoff when supported by evidence. Do not invent rationale. Keep simple changes brief.
 
-If the branch name starts with an SRE ticket ID pattern:
+### Trailers
 
-```text
-SRE-<number>_...
-```
+After another blank line, add either or both of these Git trailers when verified, in this order:
 
-the ticket ID **must be included as the primary prefix** of the commit message.
+- `Assisted-By: <agent-name>` for the agent that materially assisted with the change or message.
+- `Model: <model-id>` for the model actually used for that assistance. Do not assume the configured or selected model was used.
 
-The AI-authorship marker is placed at the end.
+Omit any unverified trailer; omit the whole block if neither applies. Do not use placeholder values, copy metadata from examples, or add a `Reviewed-By` trailer to generated messages.
 
-```text
-[SRE-<number>] <commit message> [AI-generated]
-```
+### Examples
 
-#### Example
-
-Branch:
+Illustrative SRE branch: `feature/SRE-4367-billing`. The example assumes both shown metadata values are verified.
 
 ```text
-SRE-4367_version_bump_dev
+[SRE-4367] fix(billing): deduplicate webhook retries
+
+Webhook retries could enqueue the same billing operation more than once.
+Use the provider event ID as the idempotency key so repeated deliveries
+reuse the first result. This adds a lookup but avoids duplicate charges.
+
+Assisted-By: backend-engineer
+Model: claude-sonnet-4-6
 ```
 
-Commit:
+Illustrative non-SRE branch: `fix/readme-typo`. The model is unverified and omitted.
 
 ```text
-[SRE-4367] Bump service version to 1.4.2 [AI-generated]
+docs: correct the local setup command
+
+The README named a setup target that does not exist. Use the existing
+make target so new contributors can follow the documented setup steps.
+
+Assisted-By: technical-writer
 ```
-
-### 2. Branch Does Not Contain a Ticket ID
-
-If the branch name does not start with an SRE ticket ID pattern, **do not invent or infer a ticket ID**.
-
-In this case, the AI-authorship marker is used as the prefix:
-
-```text
-[AI-generated] <commit message>
-```
-
-#### Example
-
-Branch:
-
-```text
-fix/readme-typo
-```
-
-Commit:
-
-```text
-[AI-generated] Fix typo in README
-```
-
-## Agent Identification
-
-Where possible, the agent that generated the commit may also be identified.
-
-### With Ticket ID
-
-```text
-[SRE-4367] Bump service version to 1.4.2 [AI-generated][agent:platform-engineer]
-```
-
-### Without Ticket ID
-
-```text
-[AI-generated][agent:platform-engineer] Bump service version to 1.4.2
-```
-
-This is recommended when multiple platform agents are working on the same repository, as it provides traceability of which agent generated the change.
-
-## Rules
-
-1. **Always inspect the current branch name** before creating a commit.
-2. If the branch starts with `SRE-<number>_`, extract the ticket ID from the branch.
-3. **Never fabricate a ticket ID** based on the task description or other context.
-4. If an SRE ticket ID exists, it **must remain at the beginning** of the commit message.
-5. If no ticket ID exists, use `[AI-generated]` as the commit message prefix.
-6. Every commit generated or applied by an AI agent **must contain an AI-authorship marker**.
-7. Do not represent an AI-generated commit as human-authored.
-8. When agent identification is enabled, include the responsible agent using:
-
-   ```text
-   [agent:<agent-name>]
-   ```
-
-9. Keep the actual commit description concise and follow the repository's normal commit-message style.
-10. Never add `[opencode]` to a commit message. Use the `[AI-generated]` marker in the position specified above.
-
-## Reference Formats
-
-| Branch                      | Commit Message                                            |
-| --------------------------- | --------------------------------------------------------- |
-| `SRE-4367_version_bump_dev` | `[SRE-4367] Bump service version to 1.4.2 [AI-generated]` |
-| `SRE-5120_redis_config`     | `[SRE-5120] Update Redis configuration [AI-generated]`    |
-| `fix/readme-typo`           | `[AI-generated] Fix typo in README`                       |
-| `feature/update-monitoring` | `[AI-generated] Add monitoring configuration`             |
-
-### With Agent Identification
-
-```text
-[SRE-4367] Bump service version to 1.4.2 [AI-generated][agent:platform-engineer]
-```
-
-```text
-[AI-generated][agent:platform-engineer] Add monitoring configuration
-```
-
-## Important
-
-The ticket prefix and AI marker serve different purposes:
-
-* `[SRE-4367]` → identifies the associated work item.
-* `[AI-generated]` → identifies the commit as AI-generated.
-* `[agent:platform-engineer]` → identifies the agent responsible for the change.
-
-All three can be used together when applicable.
