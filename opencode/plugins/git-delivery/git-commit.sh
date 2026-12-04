@@ -53,7 +53,8 @@ branch_tickets() {
 }
 
 prepare() {
-  local base tree
+  local mode=$1 base tree
+  shift
   case ${1:-} in
     '')
       [[ $# -eq 0 ]] || die 'Use /git-commit with -a, --all, or -- <paths>.'
@@ -88,14 +89,43 @@ prepare() {
   branch_tickets
   git -c core.quotePath=true diff --no-color --no-relative --no-ext-diff --no-textconv --ignore-submodules=none \
     --stat=100,65,24 --compact-summary "$base" "$tree"
-  if [[ $head != - ]]; then
+  if [[ $mode == prepare && $head != - ]]; then
     printf '\nRecent subjects (style examples):\n'
     git log -3 --no-show-signature --no-notes --format='%<(90,trunc)%s' "$head"
   fi
 }
 
+check_snapshot() {
+  local tree
+  tree=$(git write-tree)
+  if [[ $branch != "$1" || $head != "$2" || $tree != "$3" ]]; then
+    die 'The branch, HEAD, or staged changes changed. Run the commit command again.'
+  fi
+}
+
+staged_patch() {
+  local tree=$3 context=$4 base
+  [[ $context =~ ^([0-9]|10)$ ]] || die 'Invalid staged patch context.'
+  check_snapshot "$@"
+  if [[ $head == - ]]; then
+    base=$(git hash-object -t tree -w --stdin < /dev/null)
+  else
+    base=$(git rev-parse "$head^{tree}")
+  fi
+  local diff=(
+    git "--attr-source=$tree" -c core.quotePath=true -c diff.suppressBlankEmpty=false diff
+    --no-ext-diff --no-textconv --no-color --no-relative --no-renames --ignore-submodules=none
+  )
+  # Raw, NUL-delimited paths are checked separately from the printable patch.
+  "${diff[@]}" --raw -z "$base" "$tree"
+  printf '\0'
+  "${diff[@]}" --patch --src-prefix=a/ --dst-prefix=b/ --submodule=short --word-diff=none \
+    --output-indicator-new=+ --output-indicator-old=- --output-indicator-context=' ' \
+    --unified="$context" --inter-hunk-context=0 "$base" "$tree"
+}
+
 format_message() {
-  local ticket=$1 draft=$2 model=$3 subject body
+  local ticket=$1 draft=$2 model=$3 mode=$4 subject body
   local subject_pattern='^[A-Za-z][A-Za-z0-9-]*(\([^()[:space:]]+\))?!?: [^[:space:]].*$'
   local model_pattern='^[A-Za-z0-9][A-Za-z0-9._:/+@-]*$'
   local blocked='(\[(ai-generated\]|agent:|opencode\])|^[[:blank:]]*(assisted-by|model|reviewed-by)[[:blank:]]*[:=])'
@@ -104,6 +134,14 @@ format_message() {
   subject=${draft%%$'\n'*}
   if [[ ! $subject =~ $subject_pattern || $subject =~ [[:cntrl:]] || ${#subject} -gt 120 ]]; then
     invalid_message 'Use a conventional subject (type(scope): summary) of at most 120 characters, without a ticket prefix.'
+  fi
+  if [[ $mode == *-compact ]]; then
+    if [[ $draft != "$subject" || -n $model ]] || grep -Eiq "$blocked" <<< "$subject"; then
+      invalid_message 'A compact commit must contain only a conventional subject without markers or trailers.'
+    fi
+    if [[ -n $ticket ]]; then printf '[%s] ' "$ticket"; fi
+    printf '%s\n' "$subject"
+    return
   fi
 
   if [[ $draft != "$subject"$'\n\n'* ]]; then
@@ -133,18 +171,19 @@ format_message() {
 }
 
 main() {
-  local branch head action=${1:-} tree tickets ticket draft model extra='' message
-  [[ $# -gt 0 ]] || die 'Expected prepare, message, or commit.'
+  local branch head action=${1:-} tickets ticket draft model extra='' message
+  [[ $# -gt 0 ]] || die 'Expected a Git delivery action.'
   shift
   check_repository
   case $action in
-    prepare) prepare "$@" ;;
-    message | commit)
+    prepare | prepare-ai) prepare "$action" "$@" ;;
+    patch)
+      [[ $# -eq 4 ]] || die 'Expected patch <branch> <head> <tree> <context>.'
+      staged_patch "$@"
+      ;;
+    message | commit | message-compact | commit-compact)
       [[ $# -eq 4 ]] || die "Expected $action <branch> <head> <tree> <ticket>."
-      tree=$(git write-tree)
-      if [[ $branch != "$1" || $head != "$2" || $tree != "$3" ]]; then
-        die 'The branch, HEAD, or staged changes changed. Run /git-commit again.'
-      fi
+      check_snapshot "$@"
       tickets=$(branch_tickets)
       ticket=$4
       if [[ -n $tickets ]]; then
@@ -159,15 +198,15 @@ main() {
         die 'Invalid commit message input from the commit client.'
       fi
       # A sentinel keeps command substitution from stripping the message's final newlines.
-      message=$(format_message "$ticket" "$draft" "$model" || exit "$?"; printf '.') || exit "$?"
+      message=$(format_message "$ticket" "$draft" "$model" "$action" || exit "$?"; printf '.') || exit "$?"
       message=${message%.}
-      if [[ $action == message ]]; then
+      if [[ $action == message || $action == message-compact ]]; then
         printf '%s' "$message"
       else
         printf '%s' "$message" | git commit --cleanup=verbatim -F -
       fi
       ;;
-    *) die 'Expected prepare, message, or commit.' ;;
+    *) die 'Expected a Git delivery action.' ;;
   esac
 }
 

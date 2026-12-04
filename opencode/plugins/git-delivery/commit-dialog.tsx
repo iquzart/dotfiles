@@ -9,6 +9,7 @@ type CommitPreview = {
   branch: string
   directory: string
   stat: string
+  usedModel?: string
 }
 
 type CommitEditorOptions = {
@@ -138,6 +139,9 @@ function CommitDetails(props: {
         <text fg={headingColor()} attributes={TextAttributes.BOLD}>Commit target</text>
         <GitDialogRow context={props.context} label="Branch" value={props.preview.branch} highlight />
         <GitDialogRow context={props.context} label="Directory" value={props.preview.directory} />
+        <Show when={props.preview.usedModel}>{(model) => (
+          <GitDialogRow context={props.context} label="AI model" value={model()} />
+        )}</Show>
       </box>
 
       <box flexDirection="column">
