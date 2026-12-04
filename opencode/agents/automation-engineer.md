@@ -26,6 +26,7 @@ permission:
     "pre-commit run *": allow
     "yamllint *": allow
     "bats *": allow
+    "git *": allow
     "python3 -m venv *": allow
     "pip install -r *": ask
 ---
