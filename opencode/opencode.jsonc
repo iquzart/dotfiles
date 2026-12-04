@@ -372,6 +372,21 @@
     },
     {
       "action": "shell",
+      "resource": "set *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "trap *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "mktemp *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
       "resource": "date",
       "effect": "allow"
     },
